@@ -1,302 +1,61 @@
-# Automated Warehouse Control and Monitoring System
+# Automated warehouse control with Siemens S7-1500
 
-**Academic Project | Ho Chi Minh City University of Technology (HCMUT), VNU-HCM | 2026**
+*Individual project · Ho Chi Minh City University of Technology (HCMUT), VNU-HCM · 2026*
 
-An integrated **automated storage and retrieval system (AS/RS) prototype** combining a simulated warehouse, PLC-based control, MQTT messaging, a Node-RED operator dashboard, and the open-source GreaterWMS platform. This is an individual academic engineering project.
-
-> **Scope:** This is a simulation-based prototype, not a deployed industrial warehouse. The project demonstrates control, monitoring, and selected inventory synchronization workflows.
-
-## 1. Project Overview
-
-The system models a warehouse with **54 storage locations**. Operators can select a bin and issue **STORE** or **RETRIEVE** commands through a Node-RED dashboard. PLC logic coordinates the simulated material-handling equipment in Factory I/O. MQTT carries commands and bin-status messages, while Node-RED uses GreaterWMS REST APIs to display and update selected inventory information.
-
-### Main capabilities
-
-- Simulated storage and retrieval operations for a 54-bin warehouse.
-- PLC control logic developed in Siemens TIA Portal.
-- Node-RED controls for **START**, **STOP**, **STORE**, **RETRIEVE**, and **RESET WAREHOUSE**.
-- MQTT-based command transmission and bin-status monitoring.
-- Dashboard views for total, empty, and occupied bins, including a summary chart.
-- GreaterWMS REST API integration for stock and bin information.
-- Inventory tables showing stock codes, bin assignments, and empty/occupied status.
-
-## 2. System Architecture
-
+I built a 54-bin storage and retrieval simulation in Factory I/O and programmed the handling sequence in TIA Portal V17. The operator selects a bin in Node-RED. The PLC controls the simulated equipment, and Node-RED uses the bin status reported by the PLC to update GreaterWMS.
 
 <p align="center">
-  <img src="docs/system%20architecture.png"
-       alt="Automated Warehouse System Architecture"
-       width="450">
+  <a href="docs/factory-io-warehouse.png">Factory I/O scene</a> ·
+  <a href="docs/dashboard-control.png">Operator controls</a> ·
+  <a href="docs/dashboard-overview.png">Bin occupancy</a> ·
+  <a href="docs/dashboard-inventory.png">Inventory dashboard</a>
 </p>
 
-<p align="center">
-  <em>Figure 1. System architecture of the automated warehouse prototype.</em>
-</p>
-  
+## Storing a pallet in bin 12
 
-The diagram illustrates the system's principal data path: **Factory I/O** simulates warehouse equipment and communicates with the **Siemens S7-1500 PLC**; the PLC publishes data through an **MQTT broker**, which **Node-RED** subscribes to and processes. From Node-RED, **REST APIs** connect to **GreaterWMS** for inventory data, while the **web UI** presents dashboard monitoring. The diagram emphasizes the monitoring/data flow; operator commands and return paths are also implemented in the Node-RED flows and should not be inferred solely from the one-way arrows shown.
+Selecting **12** under **Store Slot** saves the selection locally. The PLC receives a command only when the operator presses **STORE**. This keeps the request separate from the occupancy report.
 
-The repository does not include a hosted or ready-to-run GreaterWMS instance.
+1. Node-RED publishes `12` to `factoryio/warehouse/cmd/store`.
+2. The PLC runs the storage sequence in Factory I/O. A status message of `12,0` tells Node-RED that bin 12 is occupied.
+3. Node-RED maps slot 12 to bin `A010112` and sends a `PUT` request to `/binset/21/` with `empty_label` set to `false`.
 
-## 3. Technology Stack
+The different numbers matter when setting up a new database. In the demo dataset, slots 1–3 use their slot number as the database ID. Slots 4–54 use the slot number plus nine. The mapping appears in both the status decoder and the reset function.
 
-| Layer | Technology | Role |
-|---|---|---|
-| Simulation | Factory I/O | Warehouse scene and material-handling simulation |
-| Control | Siemens TIA Portal V17 / S7-1500 project | PLC logic and sequencing |
-| Messaging | MQTT | Control commands and bin-status messages |
-| Integration and HMI | Node-RED | Dashboard, message processing, API integration |
-| Warehouse management | GreaterWMS (open source) | Stock and bin information |
-| Interfaces | HTTP REST / JSON | GreaterWMS data exchange |
+## MQTT interface
 
-## 4. Node-RED Implementation
+The [PLC S7 tab](node-red/warehouse-flows.json) uses plain text payloads. Slot numbers run from 1 to 54.
 
-The exported Node-RED project contains three main flow tabs:
+| Topic | Publisher | Example payload | Meaning |
+|---|---|---|---|
+| `factoryio/warehouse/cmd/system` | Node-RED | `START` or `STOP` | Start or stop the sequence |
+| `factoryio/warehouse/cmd/store` | Node-RED | `12` | Store in bin 12 |
+| `factoryio/warehouse/cmd/retrieve` | Node-RED | `12` | Retrieve from bin 12 |
+| `factoryio/warehouse/bin_status` | PLC | `12,0` or `12,1` | Bin 12 is occupied (0) or empty (1) |
 
-| Flow tab | Function |
+The store and retrieve controls keep separate selections. Each defaults to bin 1 if no slot has been selected.
+
+## Inventory updates
+
+The **General** and **Display detail** tabs query GreaterWMS every five seconds. The first shows occupied and empty bin counts. The second combines paginated responses from `/stock/list/`, `/stock/bin/` and `/binset/` for the inventory tables.
+
+An occupied bin triggers a stock update through `/stock/bin/plc_update/` when the bin update response includes a bin name and `empty_label: false`. The demo assigns one unit of `A000036` to each occupied bin. The PLC reports occupancy only, so the system cannot identify which product is on a pallet.
+
+[View the corresponding GreaterWMS records](docs/greaterwms-inventory.png)
+
+> **Reset affects inventory.** The **RESET WAREHOUSE** button sends 54 bin updates and a separate request to `/stock/bin/reset/`. Use a disposable GreaterWMS dataset and check the bin IDs before testing this command.
+
+## Project files and setup
+
+| File | Setup |
 |---|---|
-| `General` | Fetches warehouse-bin information and displays total, empty, and occupied counts with a chart |
-| `Display detail` | Retrieves paginated stock/bin records, combines results, removes duplicates where applicable, and renders tables |
-| `PLC S7` | Provides operator controls, sends MQTT commands, receives bin status, and builds GreaterWMS update requests |
+| [Factory I/O scene](factory-io/New.factoryio) | Open the scene and match its driver and I/O assignments to the PLC configuration. |
+| [S7-1500 project](plc/Automated_Warehouse_PLC_S7-1500.zap17) | Retrieve the archive in TIA Portal V17. Check the [MQTT configuration](docs/tia-portal-mqtt.png) against your broker settings. |
+| [Node-RED export](node-red/warehouse-flows.json) | Import the JSON, configure the broker and replace the local API settings before deploying. |
 
-**Examples of MQTT topics in the flow:**
+The Node-RED export lists `node-red-dashboard` 3.6.6, `node-red-node-ui-table` 0.4.5 and `node-red-contrib-s7` 3.1.3. The command and status nodes use MQTT at QoS 0.
 
-```text
-factoryio/warehouse/cmd/store
-factoryio/warehouse/cmd/retrieve
-factoryio/warehouse/cmd/system
-factoryio/warehouse/bin_status
-```
+The MQTT broker and GreaterWMS backend run separately. The export references a local API at `127.0.0.1:8008`. Check that your backend supports the stock update and reset routes, configure credentials locally and verify the bin mapping before enabling writes.
 
-**Examples of GreaterWMS endpoints used:**
+For a first test, pick an empty bin, store one pallet and retrieve it from the same bin. Check the status messages against the next dashboard refresh. The expected state sequence is empty (1), occupied (0), then empty (1).
 
-```text
-GET /stock/list/
-GET /stock/bin/
-GET /binset/?empty_label=true
-GET /binset/?empty_label=false
-```
-
-The control flow also contains prototype-specific bin-update and stock/bin-update requests. These depend on the local GreaterWMS configuration and are not presented as a general-purpose WMS connector.
-
-## 5. My Implementation
-
-This is an **individual project**. My implementation and integration work includes:
-
-- Configuring and integrating the Factory I/O warehouse simulation and Siemens PLC project.
-- Developing the Node-RED dashboard for warehouse status and inventory information.
-- Implementing Node-RED logic to retrieve and process GreaterWMS REST API responses.
-- Handling paginated API responses and preparing records for dashboard tables.
-- Implementing dashboard commands and MQTT message handling for warehouse operations.
-- Integrating received bin-status messages with prototype GreaterWMS update requests.
-- Testing the integrated simulated warehouse workflow.
-
-GreaterWMS is an existing open-source platform used in the project; I do **not** claim to have developed the GreaterWMS software itself.
-
-
-## 6. System Demonstration
-
-This section presents the main components of the automated warehouse prototype, including the Factory I/O simulation, PLC communication, Node-RED integration flows, GreaterWMS inventory data, and operator dashboards.
-
-### 6.1. Automated Warehouse Simulation — Factory I/O
-
-The automated warehouse was modeled in Factory I/O with 54 storage locations, a conveyor system, and an automated storage and retrieval mechanism.
-
-The simulation provides a virtual environment for testing warehouse operations and PLC-based control logic without requiring physical industrial equipment.
-
-<p align="center">
-  <img src="docs/factory-io-warehouse.png" alt="Factory I/O Automated Warehouse" width="800">
-</p>
-
-<p align="center">
-  <em>Figure 2. Automated warehouse simulation in Factory I/O.</em>
-</p>
-
-### 6.2. PLC Programming and MQTT Communication
-
-The PLC control program was developed in Siemens TIA Portal using an S7-1500 controller.
-
-MQTT communication was incorporated into the PLC program to support data exchange with the Node-RED integration layer through an MQTT broker.
-
-The screenshot below shows the MQTT client function block configured within the PLC main program.
-
-<p align="center">
-  <img src="docs/tia-portal-mqtt.png" alt="TIA Portal MQTT Client Function Block" width="850">
-</p>
-
-<p align="center">
-  <em>Figure 3. MQTT client function block in Siemens TIA Portal.</em>
-</p>
-
-### 6.3. Node-RED Integration and Data Processing
-
-Node-RED was used to develop the warehouse monitoring interface and integrate inventory information from GreaterWMS.
-
-The example flow performs the following operations:
-
-1. Initiates HTTP requests to GreaterWMS API endpoints.
-2. Retrieves inventory and storage-location information.
-3. Processes occupied-bin, empty-bin, and bin-list data using function nodes.
-4. Updates dashboard indicators and the general chart.
-
-<p align="center">
-  <img src="docs/node-red-api-flow.png" alt="Node-RED Inventory API Flow" width="850">
-</p>
-
-<p align="center">
-  <em>Figure 4. Node-RED flow for inventory data retrieval, processing, and dashboard visualization.</em>
-</p>
-
-### 6.4. GreaterWMS Inventory Integration
-
-GreaterWMS was used as an open-source warehouse management platform.
-
-Inventory information was retrieved through REST API endpoints and displayed in the Node-RED monitoring interface.
-
-The screenshot below shows the Empty Bin section of GreaterWMS, including storage-location identifiers and availability status.
-
-<p align="center">
-  <img src="docs/greaterwms-inventory.png" alt="GreaterWMS Empty Bin Inventory" width="850">
-</p>
-
-<p align="center">
-  <em>Figure 5. Empty-bin inventory information displayed in GreaterWMS.</em>
-</p>
-
-### 6.5. Node-RED Monitoring and Control Dashboards
-
-The Node-RED Dashboard was organized into three main interfaces: Home, Detail Inventory, and Warehouse Control.
-
-#### A. Home — Warehouse Overview
-
-The Home dashboard provides a summary of warehouse storage status, including:
-
-- Occupied bins
-- Empty bins
-- Total bins
-- A graphical overview of bin occupancy
-
-<p align="center">
-  <img src="docs/dashboard-overview.png" alt="Node-RED Warehouse Overview Dashboard" width="850">
-</p>
-
-<p align="center">
-  <em>Figure 6. Node-RED warehouse overview dashboard.</em>
-</p>
-
-#### B. Detail Inventory — Inventory Monitoring
-
-The Detail Inventory dashboard displays warehouse information retrieved from GreaterWMS.
-
-It includes four main tables:
-
-- **Stock List:** Available product records.
-- **Empty Bin:** Storage locations marked as available.
-- **Bin List:** Storage-location and product associations.
-- **Occupied Bin:** Storage locations marked as occupied.
-
-<p align="center">
-  <img src="docs/dashboard-inventory.png" alt="Node-RED Detail Inventory Dashboard" width="850">
-</p>
-
-<p align="center">
-  <em>Figure 7. Node-RED detailed inventory monitoring interface.</em>
-</p>
-
-#### C. Warehouse Control — Operator Interface
-
-The Warehouse Control dashboard provides an interface for issuing warehouse commands.
-
-Available controls include:
-
-- **Store Slot:** Select the destination storage location.
-- **STORE:** Issue a storage command.
-- **Retrieve Slot:** Select the storage location for retrieval.
-- **RETRIEVE:** Issue a retrieval command.
-- **START:** Start the warehouse control process.
-- **STOP:** Stop the warehouse control process.
-- **RESET WAREHOUSE:** Reset the warehouse control state.
-
-<p align="center">
-  <img src="docs/dashboard-control.png" alt="Node-RED Warehouse Control Dashboard" width="750">
-</p>
-
-<p align="center">
-  <em>Figure 8. Node-RED operator interface for warehouse storage and retrieval commands.</em>
-</p>
-
-### 6.6. Storage and Retrieval Workflow
-
-The prototype supports operator-initiated storage and retrieval operations through the Node-RED control interface.
-
-**Storage workflow (STORE):**
-
-1. The operator selects a destination storage slot.
-2. The operator issues a STORE command through Node-RED.
-3. The command is communicated to the PLC through MQTT.
-4. The PLC executes the corresponding control sequence in Factory I/O.
-5. Warehouse status information can be monitored through the integrated interfaces.
-
-**Retrieval workflow (RETRIEVE):**
-
-1. The operator selects a storage slot for retrieval.
-2. The operator issues a RETRIEVE command through Node-RED.
-3. The PLC receives the command and executes the retrieval sequence.
-4. The simulated storage mechanism retrieves the item.
-5. The resulting warehouse status is monitored through the dashboard.
-
-The prototype was developed and tested in a simulation environment. The project demonstrates the integration of industrial PLC control, MQTT-based communication, Node-RED monitoring, and GreaterWMS inventory-data access.
-
-
-
-## 7. Repository Structure
-
-The repository is organized as follows:
-
-```text
-automated-warehouse-plc-iiot/
-├── README.md
-├── docs/
-│   ├── system-architecture.png
-│   ├── factory-io-warehouse.png
-│   ├── tia-portal-mqtt.png
-│   ├── node-red-api-flow.png
-│   ├── greaterwms-inventory.png
-│   ├── dashboard-overview.png
-│   ├── dashboard-inventory.png
-│   └── dashboard-control.png
-├── factory-io/
-│   └── New.factoryio
-├── node-red/
-│   └── warehouse-flows.json
-└── plc/
-    └── Automated_Warehouse_PLC_S7-1500.zap17
-```
-
-**Directory Description:**
-
-- **`docs/`**: System architecture diagram and screenshots of the Factory I/O simulation, TIA Portal, Node-RED flows, GreaterWMS integration, and monitoring dashboards.
-- **`factory-io/`**: Factory I/O simulation scene of the automated warehouse.
-- **`node-red/`**: Exported Node-RED flows for monitoring, warehouse control, MQTT communication, and GreaterWMS REST API integration.
-- **`plc/`**: Archived Siemens TIA Portal V17 PLC project containing the warehouse control program.
-
-## 8. How to Inspect the Project
-
-- **PLC:** Open the archive using the compatible Siemens TIA Portal version (V17). PLC hardware configuration and dependencies may be required to run the project.
-- **Factory I/O:** Open the scene using a compatible Factory I/O installation.
-- **Node-RED:** Import the JSON file via **Menu → Import**. Install the additional Node-RED nodes used by the project as required, then configure the MQTT broker, PLC connection, and GreaterWMS API settings for your own environment.
-- **GreaterWMS:** Install and configure GreaterWMS separately, following the documentation and license of the original open-source project. Its source code is **not redistributed here**.
-
-**Security:** The shared Node-RED export is intended to be sanitized. Replace placeholder endpoints and credentials locally. Do not commit active API tokens, passwords, private keys, or private database dumps. Review the repository contents before publishing it.
-
-## 9. Limitations and Future Work
-
-- The warehouse is simulated; no physical deployment or industrial reliability validation is claimed.
-- Some bin-to-database-ID mappings are configured for the demonstration dataset.
-- Some inventory-update logic uses a fixed demonstration goods code rather than a general product-tracking workflow.
-- API pagination and synchronization logic reflect the test environment and may require adaptation for larger datasets or other GreaterWMS versions.
-- Potential improvements include configurable bin mapping, richer product and quantity tracking, better error handling, and more extensive end-to-end testing.
-
-## 10. Acknowledgments
-
-Developed as an individual academic project at **Ho Chi Minh City University of Technology (HCMUT), VNU-HCM**. The project uses third-party engineering tools and the open-source GreaterWMS platform; their respective rights and licenses remain with their owners.
+All tests used simulated equipment in Factory I/O.
