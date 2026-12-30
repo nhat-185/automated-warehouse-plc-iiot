@@ -5,15 +5,38 @@
 I built a 54-bin storage and retrieval simulation in Factory I/O and programmed the handling sequence in TIA Portal V17. The operator selects a bin in Node-RED. The PLC controls the simulated equipment, and Node-RED uses the bin status reported by the PLC to update GreaterWMS.
 
 <p align="center">
-  <a href="docs/factory-io-warehouse.png">Factory I/O scene</a> ·
-  <a href="docs/dashboard-control.png">Operator controls</a> ·
-  <a href="docs/dashboard-overview.png">Bin occupancy</a> ·
-  <a href="docs/dashboard-inventory.png">Inventory dashboard</a>
+  <img src="docs/factory-io-warehouse.png" width="820" alt="The 54-bin rack and transfer conveyor in Factory I/O.">
+  <br>
+  <em>Fig. 1. The 54-bin rack and transfer conveyor in Factory I/O.</em>
 </p>
+
+## System architecture
+
+```mermaid
+flowchart TD
+    UI["Node-RED dashboard"] -->|"Operator commands"| NR["Node-RED flows"]
+    NR -->|"Bin counts and stock records"| UI
+    NR -->|"Commands"| MQTT["MQTT broker"]
+    MQTT -->|"Bin status"| NR
+    MQTT -->|"Commands"| PLC["Siemens S7-1500"]
+    PLC -->|"Bin status"| MQTT
+    PLC -->|"Actuator outputs"| FIO["Factory I/O"]
+    FIO -->|"Sensor inputs"| PLC
+    NR -->|"REST requests"| WMS["GreaterWMS"]
+    WMS -->|"JSON responses"| NR
+```
+
+The PLC handles the storage and retrieval sequence. Node-RED sends commands over MQTT and reads inventory from GreaterWMS over HTTP. The dashboard refreshes independently of the PLC sequence.
 
 ## Storing a pallet in bin 12
 
 Selecting **12** under **Store Slot** saves the selection locally. The PLC receives a command only when the operator presses **STORE**. This keeps the request separate from the occupancy report.
+
+<p align="center">
+  <img src="docs/dashboard-control.png" width="820" alt="Separate slot selectors for storage and retrieval on the Node-RED dashboard.">
+  <br>
+  <em>Fig. 2. Separate slot selectors for storage and retrieval on the Node-RED dashboard.</em>
+</p>
 
 1. Node-RED publishes `12` to `factoryio/warehouse/cmd/store`.
 2. The PLC runs the storage sequence in Factory I/O. A status message of `12,0` tells Node-RED that bin 12 is occupied.
@@ -34,13 +57,41 @@ The [PLC S7 tab](node-red/warehouse-flows.json) uses plain text payloads. Slot n
 
 The store and retrieve controls keep separate selections. Each defaults to bin 1 if no slot has been selected.
 
+<p align="center">
+  <img src="docs/tia-portal-mqtt.png" width="820" alt="MQTT communication block in the S7-1500 program, shown in TIA Portal V17.">
+  <br>
+  <em>Fig. 3. MQTT communication block in the S7-1500 program, shown in TIA Portal V17.</em>
+</p>
+
 ## Inventory updates
 
 The **General** and **Display detail** tabs query GreaterWMS every five seconds. The first shows occupied and empty bin counts. The second combines paginated responses from `/stock/list/`, `/stock/bin/` and `/binset/` for the inventory tables.
 
+<p align="center">
+  <img src="docs/node-red-api-flow.png" width="820" alt="The General flow requests bin counts from GreaterWMS and updates the dashboard.">
+  <br>
+  <em>Fig. 4. The General flow requests bin counts from GreaterWMS and updates the dashboard.</em>
+</p>
+
+<p align="center">
+  <img src="docs/dashboard-overview.png" width="820" alt="Total, occupied and empty bins on the warehouse overview.">
+  <br>
+  <em>Fig. 5. Total, occupied and empty bins on the warehouse overview.</em>
+</p>
+
 An occupied bin triggers a stock update through `/stock/bin/plc_update/` when the bin update response includes a bin name and `empty_label: false`. The demo assigns one unit of `A000036` to each occupied bin. The PLC reports occupancy only, so the system cannot identify which product is on a pallet.
 
-[View the corresponding GreaterWMS records](docs/greaterwms-inventory.png)
+<p align="center">
+  <img src="docs/dashboard-inventory.png" width="820" alt="Stock codes and bin assignments in the Node-RED inventory tables.">
+  <br>
+  <em>Fig. 6. Stock codes and bin assignments in the Node-RED inventory tables.</em>
+</p>
+
+<p align="center">
+  <img src="docs/greaterwms-inventory.png" width="820" alt="Bin records in GreaterWMS.">
+  <br>
+  <em>Fig. 7. Bin records in GreaterWMS.</em>
+</p>
 
 > **Reset affects inventory.** The **RESET WAREHOUSE** button sends 54 bin updates and a separate request to `/stock/bin/reset/`. Use a disposable GreaterWMS dataset and check the bin IDs before testing this command.
 
